@@ -1,0 +1,565 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>У світі професій: хто чим працює?</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #E8F6F3;
+      font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      touch-action: manipulation;
+    }
+  </style>
+</head>
+<body>
+<canvas id="gameCanvas"></canvas>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+let W = 0, H = 0, dpr = 1;
+let soundEnabled = true;
+let audioCtx = null;
+
+const rounds = [
+  {
+    main: '👨‍⚕️',
+    options: [
+      { emoji: '🩺', correct: true },
+      { emoji: '🎸', correct: false },
+      { emoji: '⚽', correct: false }
+    ]
+  },
+  {
+    main: '👨‍🍳',
+    options: [
+      { emoji: '🔨', correct: false },
+      { emoji: '🍳', correct: true },
+      { emoji: '🎨', correct: false }
+    ]
+  },
+  {
+    main: '👨‍🚒',
+    options: [
+      { emoji: '📚', correct: false },
+      { emoji: '✂️', correct: false },
+      { emoji: '🧯', correct: true }
+    ]
+  },
+  {
+    main: '👨‍🎨',
+    options: [
+      { emoji: '🎨', correct: true },
+      { emoji: '💉', correct: false },
+      { emoji: '🔍', correct: false }
+    ]
+  }
+];
+
+let currentRound = 0;
+let roundSolved = false;
+let isFinished = false;
+let hoveredItem = null;
+
+let cardStates = [
+  { shake: 0, scale: 1, solved: false, rect: null },
+  { shake: 0, scale: 1, solved: false, rect: null },
+  { shake: 0, scale: 1, solved: false, rect: null }
+];
+let particles = [];
+let soundBtnRect = null;
+let actionBtnRect = null;
+
+function initAudio() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if (audioCtx.state === 'suspended') {
+    audioCtx.resume();
+  }
+}
+
+function playSuccessSound() {
+  if (!soundEnabled) return;
+  initAudio();
+  const now = audioCtx.currentTime;
+  const notes = [523.25, 659.25, 783.99, 1046.50];
+  notes.forEach((freq, i) => {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now + i * 0.08);
+    gain.gain.setValueAtTime(0.001, now + i * 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.18, now + i * 0.08 + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.35);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now + i * 0.08);
+    osc.stop(now + i * 0.08 + 0.38);
+  });
+}
+
+function playGentleBoop() {
+  if (!soundEnabled) return;
+  initAudio();
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'triangle';
+  osc.frequency.setValueAtTime(240, now);
+  osc.frequency.exponentialRampToValueAtTime(190, now + 0.16);
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start(now);
+  osc.stop(now + 0.2);
+}
+
+function playVictorySound() {
+  if (!soundEnabled) return;
+  initAudio();
+  const now = audioCtx.currentTime;
+  const melody = [523.25, 659.25, 783.99, 1046.50, 783.99, 1046.50];
+  melody.forEach((freq, i) => {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(freq, now + i * 0.11);
+    gain.gain.setValueAtTime(0.001, now + i * 0.11);
+    gain.gain.exponentialRampToValueAtTime(0.2, now + i * 0.11 + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.4);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start(now + i * 0.11);
+    osc.stop(now + i * 0.11 + 0.42);
+  });
+}
+
+function spawnStars(x, y, count = 24) {
+  const colors = ['#FFD700', '#FFA500', '#FF6B6B', '#4ECDC4', '#A78BFA'];
+  for (let i = 0; i < count; i++) {
+    const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.4;
+    const speed = 2.5 + Math.random() * 5.5;
+    particles.push({
+      x,
+      y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed - 1.5,
+      size: 10 + Math.random() * 12,
+      rotation: Math.random() * Math.PI * 2,
+      vRot: (Math.random() - 0.5) * 0.15,
+      alpha: 1,
+      color: colors[i % colors.length]
+    });
+  }
+}
+
+function drawStarShape(cx, cy, spikes, outerR, innerR, color, rotation, alpha) {
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, alpha);
+  ctx.translate(cx, cy);
+  ctx.rotate(rotation);
+  ctx.beginPath();
+  let rot = Math.PI / 2 * 3;
+  let step = Math.PI / spikes;
+  ctx.moveTo(0, -outerR);
+  for (let i = 0; i < spikes; i++) {
+    ctx.lineTo(Math.cos(rot) * outerR, Math.sin(rot) * outerR);
+    rot += step;
+    ctx.lineTo(Math.cos(rot) * innerR, Math.sin(rot) * innerR);
+    rot += step;
+  }
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawRoundedRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width = W * dpr;
+  canvas.height = H * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+window.addEventListener('resize', resize);
+resize();
+
+function resetRoundState() {
+  roundSolved = false;
+  actionBtnRect = null;
+  cardStates = [
+    { shake: 0, scale: 1, solved: false, rect: null },
+    { shake: 0, scale: 1, solved: false, rect: null },
+    { shake: 0, scale: 1, solved: false, rect: null }
+  ];
+}
+
+function restartGame() {
+  currentRound = 0;
+  isFinished = false;
+  particles = [];
+  resetRoundState();
+}
+
+function drawBackground() {
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#E0F7FA');
+  grad.addColorStop(1, '#FFF9E6');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+  ctx.beginPath();
+  ctx.arc(W * 0.12, H * 0.18, Math.min(W, H) * 0.14, 0, Math.PI * 2);
+  ctx.arc(W * 0.88, H * 0.82, Math.min(W, H) * 0.18, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawHeader() {
+  const pad = Math.max(16, Math.min(W, H) * 0.03);
+  const btnSize = Math.max(54, Math.min(W, H) * 0.085);
+
+  const sx = W - pad - btnSize;
+  const sy = pad;
+  soundBtnRect = { x: sx, y: sy, w: btnSize, h: btnSize };
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.08)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 4;
+  ctx.fillStyle = hoveredItem === 'sound' ? '#F8FAFC' : '#FFFFFF';
+  drawRoundedRect(sx, sy, btnSize, btnSize, btnSize * 0.3);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.font = `${btnSize * 0.55}px system-ui, Apple Color Emoji, Segoe UI Emoji`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(soundEnabled ? '🔊' : '🔇', sx + btnSize / 2, sy + btnSize / 2 + 2);
+
+  if (!isFinished) {
+    const dotR = Math.max(10, Math.min(W, H) * 0.018);
+    const gap = dotR * 3.2;
+    const startX = W / 2 - ((rounds.length - 1) * gap) / 2;
+    const dotY = pad + btnSize / 2;
+
+    for (let i = 0; i < rounds.length; i++) {
+      ctx.beginPath();
+      ctx.arc(startX + i * gap, dotY, dotR, 0, Math.PI * 2);
+      if (i < currentRound || (i === currentRound && roundSolved)) {
+        ctx.fillStyle = '#4ADE80';
+      } else if (i === currentRound) {
+        ctx.fillStyle = '#38BDF8';
+      } else {
+        ctx.fillStyle = '#CBD5E1';
+      }
+      ctx.fill();
+    }
+  }
+}
+
+function drawGameplay() {
+  const round = rounds[currentRound];
+  const minDim = Math.min(W, H);
+
+  const mainBoxSize = Math.min(minDim * 0.36, H * 0.35);
+  const mainX = W / 2 - mainBoxSize / 2;
+  const mainY = H * 0.14;
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(14, 116, 144, 0.12)';
+  ctx.shadowBlur = 20;
+  ctx.shadowOffsetY = 8;
+  ctx.fillStyle = '#FFFFFF';
+  drawRoundedRect(mainX, mainY, mainBoxSize, mainBoxSize, mainBoxSize * 0.22);
+  ctx.fill();
+  ctx.lineWidth = 5;
+  ctx.strokeStyle = '#BAE6FD';
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.font = `${mainBoxSize * 0.68}px system-ui, Apple Color Emoji, Segoe UI Emoji`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(round.main, W / 2, mainY + mainBoxSize / 2 + 4);
+
+  const gap = Math.max(16, W * 0.03);
+  const maxCardW = (W - gap * 4) / 3;
+  const maxCardH = H * 0.31;
+  const cardSize = Math.min(maxCardW, maxCardH, 230);
+
+  const totalRowW = cardSize * 3 + gap * 2;
+  const startX = (W - totalRowW) / 2;
+  const cardsY = H * 0.54;
+
+  round.options.forEach((opt, idx) => {
+    const st = cardStates[idx];
+    const baseX = startX + idx * (cardSize + gap);
+    const baseY = cardsY;
+    st.rect = { x: baseX, y: baseY, w: cardSize, h: cardSize };
+
+    let offsetX = 0;
+    if (st.shake > 0) {
+      offsetX = Math.sin(st.shake * 35) * 10 * st.shake;
+      st.shake = Math.max(0, st.shake - 0.035);
+    }
+
+    const targetScale = st.solved ? 1.06 : (hoveredItem === idx && !roundSolved ? 1.03 : 1);
+    st.scale += (targetScale - st.scale) * 0.2;
+
+    ctx.save();
+    const cx = baseX + cardSize / 2 + offsetX;
+    const cy = baseY + cardSize / 2;
+    ctx.translate(cx, cy);
+    ctx.scale(st.scale, st.scale);
+
+    ctx.shadowColor = st.solved ? 'rgba(34, 197, 94, 0.28)' : 'rgba(0, 0, 0, 0.08)';
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetY = 6;
+
+    ctx.fillStyle = st.solved ? '#DCFCE7' : '#FFFFFF';
+    drawRoundedRect(-cardSize / 2, -cardSize / 2, cardSize, cardSize, cardSize * 0.2);
+    ctx.fill();
+
+    ctx.lineWidth = st.solved ? 6 : 4;
+    ctx.strokeStyle = st.solved ? '#22C55E' : '#E2E8F0';
+    ctx.stroke();
+
+    ctx.font = `${cardSize * 0.6}px system-ui, Apple Color Emoji, Segoe UI Emoji`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(opt.emoji, 0, 4);
+    ctx.restore();
+  });
+
+  if (roundSolved) {
+    const btnW = Math.min(220, W * 0.42);
+    const btnH = Math.min(76, H * 0.11);
+    const bx = W / 2 - btnW / 2;
+    const by = Math.min(cardsY + cardSize + 20, H - btnH - 16);
+    actionBtnRect = { x: bx, y: by, w: btnW, h: btnH };
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(22, 163, 74, 0.35)';
+    ctx.shadowBlur = 14;
+    ctx.shadowOffsetY = 5;
+    ctx.fillStyle = hoveredItem === 'action' ? '#16A34A' : '#22C55E';
+    drawRoundedRect(bx, by, btnW, btnH, btnH * 0.45);
+    ctx.fill();
+
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = Math.max(5, btnH * 0.1);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const acx = bx + btnW / 2;
+    const acy = by + btnH / 2;
+    const aw = btnH * 0.32;
+    ctx.beginPath();
+    ctx.moveTo(acx - aw, acy);
+    ctx.lineTo(acx + aw, acy);
+    ctx.moveTo(acx + aw * 0.2, acy - aw * 0.75);
+    ctx.lineTo(acx + aw, acy);
+    ctx.lineTo(acx + aw * 0.2, acy + aw * 0.75);
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function drawVictoryScreen() {
+  const minDim = Math.min(W, H);
+
+  ctx.font = `${minDim * 0.28}px system-ui, Apple Color Emoji, Segoe UI Emoji`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('🏆', W / 2, H * 0.36);
+
+  ctx.font = `${minDim * 0.1}px system-ui, Apple Color Emoji, Segoe UI Emoji`;
+  ctx.fillText('⭐', W / 2 - minDim * 0.22, H * 0.28);
+  ctx.fillText('🌟', W / 2 + minDim * 0.22, H * 0.28);
+  ctx.fillText('🎉', W / 2, H * 0.17);
+
+  const btnSize = Math.min(120, minDim * 0.22);
+  const bx = W / 2 - btnSize / 2;
+  const by = H * 0.62;
+  actionBtnRect = { x: bx, y: by, w: btnSize, h: btnSize };
+
+  ctx.save();
+  ctx.shadowColor = 'rgba(14, 165, 233, 0.35)';
+  ctx.shadowBlur = 18;
+  ctx.shadowOffsetY = 6;
+  ctx.fillStyle = hoveredItem === 'action' ? '#0284C7' : '#0EA5E9';
+  drawRoundedRect(bx, by, btnSize, btnSize, btnSize * 0.35);
+  ctx.fill();
+
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.lineWidth = Math.max(6, btnSize * 0.08);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const r = btnSize * 0.26;
+  const cx = bx + btnSize / 2;
+  const cy = by + btnSize / 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, -Math.PI * 0.2, Math.PI * 1.45);
+  ctx.stroke();
+
+  const tipAngle = -Math.PI * 0.2;
+  const tx = cx + Math.cos(tipAngle) * r;
+  const ty = cy + Math.sin(tipAngle) * r;
+  ctx.beginPath();
+  ctx.moveTo(tx - r * 0.45, ty - r * 0.15);
+  ctx.lineTo(tx, ty);
+  ctx.lineTo(tx + r * 0.15, ty - r * 0.45);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function updateAndDrawParticles() {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += 0.12;
+    p.rotation += p.vRot;
+    p.alpha -= 0.014;
+    if (p.alpha <= 0) {
+      particles.splice(i, 1);
+    } else {
+      drawStarShape(p.x, p.y, 5, p.size, p.size * 0.45, p.color, p.rotation, p.alpha);
+    }
+  }
+}
+
+function isInside(x, y, rect) {
+  return rect && x >= rect.x && x <= rect.x + rect.w && y >= rect.y && y <= rect.y + rect.h;
+}
+
+function handlePointerDown(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+
+  if (isInside(x, y, soundBtnRect)) {
+    soundEnabled = !soundEnabled;
+    if (soundEnabled) initAudio();
+    return;
+  }
+
+  if (isFinished) {
+    if (isInside(x, y, actionBtnRect)) {
+      restartGame();
+      playSuccessSound();
+    }
+    return;
+  }
+
+  if (roundSolved && isInside(x, y, actionBtnRect)) {
+    if (currentRound < rounds.length - 1) {
+      currentRound++;
+      resetRoundState();
+    } else {
+      isFinished = true;
+      actionBtnRect = null;
+      spawnStars(W * 0.3, H * 0.35, 25);
+      spawnStars(W * 0.7, H * 0.35, 25);
+      playVictorySound();
+    }
+    return;
+  }
+
+  if (!roundSolved) {
+    const round = rounds[currentRound];
+    round.options.forEach((opt, idx) => {
+      const st = cardStates[idx];
+      if (isInside(x, y, st.rect)) {
+        if (opt.correct) {
+          roundSolved = true;
+          st.solved = true;
+          playSuccessSound();
+          spawnStars(st.rect.x + st.rect.w / 2, st.rect.y + st.rect.h / 2, 26);
+        } else {
+          st.shake = 1.0;
+          playGentleBoop();
+        }
+      }
+    });
+  }
+}
+
+function handlePointerMove(clientX, clientY) {
+  const rect = canvas.getBoundingClientRect();
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+
+  hoveredItem = null;
+  if (isInside(x, y, soundBtnRect)) {
+    hoveredItem = 'sound';
+  } else if (isInside(x, y, actionBtnRect)) {
+    hoveredItem = 'action';
+  } else if (!isFinished && !roundSolved) {
+    cardStates.forEach((st, idx) => {
+      if (isInside(x, y, st.rect)) hoveredItem = idx;
+    });
+  }
+  canvas.style.cursor = hoveredItem !== null ? 'pointer' : 'default';
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  handlePointerDown(e.clientX, e.clientY);
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  handlePointerMove(e.clientX, e.clientY);
+});
+
+function loop() {
+  drawBackground();
+  drawHeader();
+  if (isFinished) {
+    drawVictoryScreen();
+  } else {
+    drawGameplay();
+  }
+  updateAndDrawParticles();
+  requestAnimationFrame(loop);
+}
+
+loop();
+</script>
+</body>
+</html>
